@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.17;
+pragma solidity >=0.8.17 <0.10.0;
 
 // Minimal ERC-1271 smart-contract wallet used to test `Ethers.Signature`.
 // Returns the ERC-1271 magic value when the signature over `hash` was produced

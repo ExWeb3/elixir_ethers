@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.17;
+pragma solidity >=0.8.17 <0.10.0;
 
 contract MultiArity {
     function next() public pure returns (uint256) {

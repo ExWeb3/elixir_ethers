@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.17;
+pragma solidity >=0.8.17 <0.10.0;
 
 // Minimal CREATE2 factory used to test ERC-6492 counterfactual signature
 // verification in `Ethers.Signature`.

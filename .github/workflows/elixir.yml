@@ -57,8 +57,8 @@ jobs:
       # (sha256 from https://binaries.soliditylang.org/linux-amd64/list.json).
       - name: Install Solidity
         env:
-          SOLC_VERSION: 0.8.38+commit.1835d247
-          SOLC_SHA256: 65c3180a336eabb6bdc4bbd49cc405aeb233976964ae6c11fba2a6c8be8f3243
+          SOLC_VERSION: 0.9.0+commit.e1c1dafd
+          SOLC_SHA256: 6e88607e4b42b2bf5094d2e4722c2b0f00da68221887f2a65ceaec6e68e1e08c
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/solc" \
             "https://binaries.soliditylang.org/linux-amd64/solc-linux-amd64-v${SOLC_VERSION}"
@@ -70,7 +70,7 @@ jobs:
       - name: Install Foundry
         uses: foundry-rs/foundry-toolchain@v1
         with:
-          version: v1.9.0
+          version: v1.10.1
 
       - name: Restore dependencies cache
         uses: actions/cache@v6

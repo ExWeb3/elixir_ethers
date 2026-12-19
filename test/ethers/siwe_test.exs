@@ -415,6 +415,15 @@ defmodule Ethers.SiweTest do
                )
     end
 
+    test "rejects nil expected values", %{message: message} do
+      time = ~U[2021-09-30 16:30:00Z]
+
+      assert {:error, :domain_mismatch} = Siwe.validate(message, domain: nil, time: time)
+      assert {:error, :scheme_mismatch} = Siwe.validate(message, scheme: nil, time: time)
+      assert {:error, :nonce_mismatch} = Siwe.validate(message, nonce: nil, time: time)
+      assert {:error, :address_mismatch} = Siwe.validate(message, address: nil, time: time)
+    end
+
     test "rejects unsupported versions" do
       %Message{} = message = Siwe.new!(@valid_params)
       assert {:error, :invalid_version} = Siwe.validate(%Message{message | version: "2"})

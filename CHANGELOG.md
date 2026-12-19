@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Bug Fixes
+
+- `Ethers.Siwe.validate/2` and `Ethers.Siwe.verify/3` reject a `nil` `:domain`, `:scheme`, `:nonce` or `:address` instead of skipping the check
+
 ## 1.0.0 (2026-11-23)
 
 ### Breaking Changes

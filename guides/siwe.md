@@ -112,7 +112,11 @@ The rendered string is what the wallet signs. `issued_at` defaults to the curren
 ## Security notes
 
 - **Always check the nonce** against the one your backend issued and invalidate it after use —
-  it is the replay protection.
+  it is the replay protection. `verify/3` rejects a `nil` nonce, so a session that never
+  requested one cannot sign in.
+- With Plug's cookie session store, `delete_session/2` only removes the nonce from the cookie
+  sent back: an earlier copy of the cookie still holds it. For strictly single-use nonces, keep
+  them server-side (a database, ETS or a server-side session store) and delete them there.
 - **Always pin the domain** to your origin. A message signed for another site must not
   authenticate here.
 - Set a short `expiration_time` when you build messages server-side.

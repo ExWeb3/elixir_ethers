@@ -245,7 +245,8 @@ defmodule Ethers.Siwe do
   - `:nonce` - the nonce this backend issued for the session (exact match).
   - `:address` - the expected signing address (case-insensitive comparison).
 
-  Omitted options are not checked.
+  Omitted options are not checked. An option passed as `nil`, such as a missing session nonce,
+  fails with its `*_mismatch` error instead of being skipped.
 
   Returns `:ok` or `{:error, reason}` where reason is one of `:invalid_version`, `:expired`,
   `:not_yet_valid`, `:invalid_expiration_time`, `:invalid_not_before`, `:domain_mismatch`,
@@ -258,10 +259,10 @@ defmodule Ethers.Siwe do
     with :ok <- check_version(message),
          :ok <- check_expiration_time(message, time),
          :ok <- check_not_before(message, time),
-         :ok <- check_exact(message.domain, Keyword.get(opts, :domain), :domain_mismatch),
-         :ok <- check_exact(message.scheme, Keyword.get(opts, :scheme), :scheme_mismatch),
-         :ok <- check_exact(message.nonce, Keyword.get(opts, :nonce), :nonce_mismatch) do
-      check_address(message, Keyword.get(opts, :address))
+         :ok <- check_exact(message.domain, Keyword.fetch(opts, :domain), :domain_mismatch),
+         :ok <- check_exact(message.scheme, Keyword.fetch(opts, :scheme), :scheme_mismatch),
+         :ok <- check_exact(message.nonce, Keyword.fetch(opts, :nonce), :nonce_mismatch) do
+      check_address(message, Keyword.fetch(opts, :address))
     end
   end
 
@@ -606,13 +607,17 @@ defmodule Ethers.Siwe do
     end
   end
 
-  defp check_exact(_actual, nil, _error), do: :ok
-  defp check_exact(actual, expected, _error) when actual == expected, do: :ok
-  defp check_exact(_actual, _expected, error), do: {:error, error}
+  # The expected value comes from Keyword.fetch/2: an omitted option (:error) is not checked,
+  # but one passed as nil (e.g. a missing session nonce) fails closed.
+  defp check_exact(_actual, :error, _error), do: :ok
+  defp check_exact(_actual, {:ok, nil}, error), do: {:error, error}
+  defp check_exact(actual, {:ok, expected}, _error) when actual == expected, do: :ok
+  defp check_exact(_actual, {:ok, _expected}, error), do: {:error, error}
 
-  defp check_address(%Message{}, nil), do: :ok
+  defp check_address(%Message{}, :error), do: :ok
+  defp check_address(%Message{}, {:ok, nil}), do: {:error, :address_mismatch}
 
-  defp check_address(%Message{address: address}, expected) do
+  defp check_address(%Message{address: address}, {:ok, expected}) do
     with {:ok, expected_bin} <- decode_address(expected),
          {:ok, address_bin} <- decode_address(address) do
       if expected_bin == address_bin, do: :ok, else: {:error, :address_mismatch}

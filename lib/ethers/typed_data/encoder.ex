@@ -207,25 +207,123 @@ defmodule Ethers.TypedData.Encoder do
         keccak(value)
 
       :bytes ->
-        keccak(normalize_binary(value))
+        keccak(bytes_value!(type, value))
 
       {:bytes, _size} = type_tuple ->
-        encode_word(normalize_binary(value), type_tuple)
+        encode_word(bytes_value!(type, value), type_tuple)
 
-      type_tuple ->
-        encode_word(Utils.prepare_arg(value, type_tuple), type_tuple)
+      {kind, _bits} when kind in [:uint, :int] ->
+        # 256-bit two's complement. integer_value!/2 has checked the range, and ex_abi is not
+        # used here because it rejects the minimum of every intN.
+        <<integer_value!(type, value)::size(256)>>
+
+      :address ->
+        <<0::96>> <> address_value!(value)
+
+      :bool ->
+        encode_word(value, :bool)
+
+      _other ->
+        raise ArgumentError, "unsupported EIP-712 type: #{inspect(type)}"
     end
   end
+
+  @doc false
+  # An `address` value: a `0x` hex string of 40 hex characters, returned as its 20 bytes. Raw
+  # binaries and anything else are rejected rather than padded into a word.
+  @spec address_value(term()) ::
+          {:ok, <<_::160>>} | {:error, {:invalid_address, String.t(), term()}}
+  def address_value(value) do
+    # Base.decode16/2, not Utils.hex_decode/1, which would strip a second "0x" and return fewer
+    # than 20 bytes for "0x0x...".
+    with <<"0x", hex::binary-size(40)>> <- value,
+         {:ok, <<_::160>> = address} <- Base.decode16(hex, case: :mixed) do
+      {:ok, address}
+    else
+      _invalid -> {:error, {:invalid_address, "address", value}}
+    end
+  end
+
+  @doc false
+  @spec address_value!(term()) :: <<_::160>>
+  def address_value!(value) do
+    case address_value(value) do
+      {:ok, address} -> address
+      {:error, _reason} -> raise ArgumentError, "invalid address value: #{inspect(value)}"
+    end
+  end
+
+  @doc false
+  # A `bytes`/`bytesN` value as raw bytes: any binary for `bytes`, exactly N bytes for `bytesN`.
+  # Values are never hex-decoded, whatever they start with.
+  @spec bytes_value(String.t(), term()) ::
+          {:ok, binary()} | {:error, {:invalid_bytes, String.t(), term()}}
+  def bytes_value(type, value) do
+    valid? =
+      case ABI.FunctionSelector.decode_type(type) do
+        :bytes -> is_binary(value)
+        {:bytes, size} -> is_binary(value) and byte_size(value) == size
+      end
+
+    if valid?, do: {:ok, value}, else: {:error, {:invalid_bytes, type, value}}
+  end
+
+  @doc false
+  @spec bytes_value!(String.t(), term()) :: binary()
+  def bytes_value!(type, value) do
+    case bytes_value(type, value) do
+      {:ok, bytes} -> bytes
+      {:error, _reason} -> raise ArgumentError, "invalid #{type} value: #{inspect(value)}"
+    end
+  end
+
+  @doc false
+  # The integer a `uintN`/`intN` value denotes: an integer or a decimal string, within the type's
+  # range. Hashing and `TypedData.to_eip712_json/1` both go through here, so they always agree on
+  # a value, and a string is never hashed as raw bytes. Hex strings are rejected rather than
+  # detected by their `0x` prefix.
+  @spec integer_value(String.t(), term()) ::
+          {:ok, integer()} | {:error, {:invalid_integer, String.t(), term()}}
+  def integer_value(type, value) do
+    with {:ok, integer} <- parse_integer(value),
+         true <- in_range?(ABI.FunctionSelector.decode_type(type), integer) do
+      {:ok, integer}
+    else
+      _invalid -> {:error, {:invalid_integer, type, value}}
+    end
+  end
+
+  @doc false
+  @spec integer_value!(String.t(), term()) :: integer()
+  def integer_value!(type, value) do
+    case integer_value(type, value) do
+      {:ok, integer} -> integer
+      {:error, _reason} -> raise ArgumentError, "invalid #{type} value: #{inspect(value)}"
+    end
+  end
+
+  @spec parse_integer(term()) :: {:ok, integer()} | :error
+  defp parse_integer(value) when is_integer(value), do: {:ok, value}
+
+  # 78 digits fit any 256-bit value; the cap keeps huge strings from being parsed at all.
+  defp parse_integer(value) when is_binary(value) do
+    if Regex.match?(~r/\A-?[0-9]{1,78}\z/, value),
+      do: {:ok, String.to_integer(value)},
+      else: :error
+  end
+
+  defp parse_integer(_value), do: :error
+
+  @spec in_range?({:uint | :int, pos_integer()}, integer()) :: boolean()
+  defp in_range?({:uint, bits}, integer), do: integer >= 0 and integer < 2 ** bits
+
+  defp in_range?({:int, bits}, integer),
+    do: integer >= -(2 ** (bits - 1)) and integer < 2 ** (bits - 1)
 
   @spec encode_word(term(), ABI.FunctionSelector.type()) :: binary()
   defp encode_word(prepared, type_tuple) do
     ABI.TypeEncoder.encode([prepared], [type_tuple])
   end
-
-  # Normalizes a `bytes`/`bytesN` value: `0x`-hex strings are decoded, raw binaries pass through.
-  @spec normalize_binary(binary()) :: binary()
-  defp normalize_binary(<<"0x", _rest::binary>> = hex), do: Utils.hex_decode!(hex)
-  defp normalize_binary(binary) when is_binary(binary), do: binary
 
   @spec domain_field_value(Domain.t(), String.t()) :: binary() | non_neg_integer() | nil
   defp domain_field_value(%Domain{} = domain, "name"), do: domain.name

@@ -77,8 +77,11 @@ defmodule Ethers.TypedData do
         }
 
   # Matches any Solidity atomic (non-reference) base type: address, bool, string, bytes,
-  # bytes1..bytes32, uintN and intN (any bit width).
-  @atomic_type_regex ~r/^(address|bool|string|bytes([1-9]|[12][0-9]|3[0-2])?|u?int([0-9]+)?)$/
+  # bytes1..bytes32, uintN and intN (N = 8..256 in steps of 8, or omitted for 256).
+  @atomic_type_regex ~r/^(address|bool|string|bytes([1-9]|[12][0-9]|3[0-2])?|u?int(8|16|24|32|40|48|56|64|72|80|88|96|104|112|120|128|136|144|152|160|168|176|184|192|200|208|216|224|232|240|248|256)?)$/
+
+  # A type string: a name with no whitespace or brackets, then zero or more `[]` / `[n]`.
+  @type_string_regex ~r/\A[^\[\]\s]+(\[[0-9]*\])*\z/
 
   @doc """
   Builds an `Ethers.TypedData` from the given parameters, normalizing and validating them.
@@ -99,8 +102,19 @@ defmodule Ethers.TypedData do
   Returns `{:error, reason}` when:
 
   - `:primary_type` is not a key of `:types` (`{:error, {:unknown_primary_type, name}}`).
+  - a member type is malformed, e.g. contains whitespace (`{:error, {:invalid_type, type}}`).
   - a member references a struct type that is not defined in `:types`
     (`{:error, {:undefined_type, name}}`).
+  - a `uintN`/`intN` value, or the domain's `chain_id`, is not an integer or a decimal string
+    within the type's range (`{:error, {:invalid_integer, type, value}}`). Decimal strings are
+    hashed as the numbers they denote; hex strings are not accepted.
+  - a `bytes` value is not a binary, or a `bytesN` value (or the domain's `salt`) is not a binary
+    of exactly N bytes (`{:error, {:invalid_bytes, type, value}}`). Values are used as raw bytes
+    and never hex-decoded.
+  - an `address` value, or the domain's `verifying_contract`, is not a `0x` hex string of 40 hex
+    characters (`{:error, {:invalid_address, "address", value}}`).
+
+  Unset (`nil`) values are not checked here.
 
   Otherwise returns `{:ok, %Ethers.TypedData{}}`.
   """
@@ -117,15 +131,18 @@ defmodule Ethers.TypedData do
       types = normalize_types(types)
       primary_type = to_string(primary_type)
       domain = Domain.new(Map.get(params, :domain, %{}))
+      message = normalize_message(message)
 
       with :ok <- validate_primary_type(types, primary_type),
-           :ok <- validate_references(types) do
+           :ok <- validate_references(types),
+           :ok <- validate_values(types, primary_type, message),
+           :ok <- validate_domain(domain) do
         {:ok,
          %__MODULE__{
            domain: domain,
            types: types,
            primary_type: primary_type,
-           message: normalize_message(message)
+           message: message
          }}
       end
     end
@@ -220,7 +237,7 @@ defmodule Ethers.TypedData do
   end
 
   @spec validate_references(%{String.t() => [Field.t()]}) ::
-          :ok | {:error, {:undefined_type, String.t()}}
+          :ok | {:error, {:undefined_type | :invalid_type, String.t()}}
   defp validate_references(types) do
     types
     |> Enum.flat_map(fn {_name, fields} -> fields end)
@@ -228,9 +245,90 @@ defmodule Ethers.TypedData do
       base = base_type(type)
 
       cond do
+        not Regex.match?(@type_string_regex, type) -> {:halt, {:error, {:invalid_type, type}}}
         atomic_type?(base) -> {:cont, :ok}
         Map.has_key?(types, base) -> {:cont, :ok}
         true -> {:halt, {:error, {:undefined_type, base}}}
+      end
+    end)
+  end
+
+  @typep value_error ::
+           {:invalid_integer | :invalid_bytes | :invalid_address, String.t(), term()}
+
+  # Checks every `uintN`/`intN`, `bytes`/`bytesN` and `address` value (nested ones too)
+  # up front, so `new/1` returns an error instead of hashing or `to_eip712_json/1` raising
+  # later. Missing members, unset (`nil`) values and values of other types are left to those.
+  @spec validate_values(%{String.t() => [Field.t()]}, String.t(), term()) ::
+          :ok
+          | {:error, value_error()}
+  defp validate_values(types, type, value) do
+    cond do
+      is_nil(value) ->
+        :ok
+
+      array_type?(type) and is_list(value) ->
+        element_type = array_element_type(type)
+        reduce_ok(value, &validate_values(types, element_type, &1))
+
+      Map.has_key?(types, type) and is_map(value) ->
+        types |> Map.fetch!(type) |> reduce_ok(&validate_member(types, &1, value))
+
+      atomic_type?(type) ->
+        validate_atomic(type, value)
+
+      true ->
+        :ok
+    end
+  end
+
+  # The checks hashing and `to_eip712_json/1` apply; `string` and `bool` are not checked.
+  @spec validate_atomic(String.t(), term()) ::
+          :ok
+          | {:error, value_error()}
+  defp validate_atomic("address", value), do: ok_or_error(Encoder.address_value(value))
+
+  defp validate_atomic("bytes" <> _ = type, value),
+    do: ok_or_error(Encoder.bytes_value(type, value))
+
+  defp validate_atomic("uint" <> _ = type, value),
+    do: ok_or_error(Encoder.integer_value(type, value))
+
+  defp validate_atomic("int" <> _ = type, value),
+    do: ok_or_error(Encoder.integer_value(type, value))
+
+  defp validate_atomic(_type, _value), do: :ok
+
+  @spec ok_or_error({:ok, term()} | {:error, value_error()}) :: :ok | {:error, value_error()}
+  defp ok_or_error({:ok, _value}), do: :ok
+  defp ok_or_error({:error, _reason} = error), do: error
+
+  @spec validate_member(%{String.t() => [Field.t()]}, Field.t(), map()) ::
+          :ok
+          | {:error, value_error()}
+  defp validate_member(types, %Field{name: name, type: type}, struct_value) do
+    case Map.fetch(struct_value, name) do
+      {:ok, member} -> validate_values(types, type, member)
+      :error -> :ok
+    end
+  end
+
+  @spec validate_domain(Domain.t()) ::
+          :ok
+          | {:error, value_error()}
+  defp validate_domain(%Domain{chain_id: chain_id, verifying_contract: contract, salt: salt}) do
+    with :ok <- validate_values(%{}, "uint256", chain_id),
+         :ok <- validate_values(%{}, "address", contract) do
+      validate_values(%{}, "bytes32", salt)
+    end
+  end
+
+  @spec reduce_ok(Enumerable.t(), (term() -> :ok | {:error, term()})) :: :ok | {:error, term()}
+  defp reduce_ok(enumerable, fun) do
+    Enum.reduce_while(enumerable, :ok, fn element, :ok ->
+      case fun.(element) do
+        :ok -> {:cont, :ok}
+        error -> {:halt, error}
       end
     end)
   end
@@ -265,10 +363,11 @@ defmodule Ethers.TypedData do
 
   ## Value serialization
 
-  - `address` - `0x` checksummed hex (accepts a `0x`-hex string or a 20-byte binary).
-  - `bytesN` / `bytes` - `0x` hex (accepts a `0x`-hex string or a binary).
-  - `uintN` / `intN` - decimal string (accepts an integer, a decimal string, or a `0x`-hex
-    string). Always serialized as a decimal string for full `uint256`-range interoperability.
+  - `address` - `0x` checksummed hex (accepts a `0x`-hex string).
+  - `bytesN` / `bytes` - `0x` hex (accepts a binary, never hex-decoded; `bytesN` must be
+    exactly N bytes).
+  - `uintN` / `intN` - decimal string (accepts an integer or a decimal string). Always
+    serialized as a decimal string for full `uint256`-range interoperability.
   - `bool` / `string` - passed through unchanged.
   - reference struct types - recursed into as nested maps.
   - array types (`T[]` / `T[n]`, including nested arrays) - serialized as lists element by element.
@@ -488,30 +587,28 @@ defmodule Ethers.TypedData do
   end
 
   @spec serialize_atomic(String.t(), term()) :: term()
-  defp serialize_atomic("address", value), do: value |> to_binary() |> Utils.encode_address!()
+  defp serialize_atomic("address", value),
+    do: value |> Encoder.address_value!() |> Utils.encode_address!()
+
   defp serialize_atomic("bool", value), do: value
   defp serialize_atomic("string", value), do: value
-  defp serialize_atomic("bytes", value), do: value |> to_binary() |> Utils.hex_encode()
 
   defp serialize_atomic(type, value) do
     cond do
-      String.starts_with?(type, "bytes") -> value |> to_binary() |> Utils.hex_encode()
-      String.starts_with?(type, "uint") -> serialize_integer(value)
-      String.starts_with?(type, "int") -> serialize_integer(value)
+      String.starts_with?(type, "bytes") ->
+        type |> Encoder.bytes_value!(value) |> Utils.hex_encode()
+
+      String.starts_with?(type, "uint") ->
+        serialize_integer(type, value)
+
+      String.starts_with?(type, "int") ->
+        serialize_integer(type, value)
     end
   end
 
-  @spec to_binary(binary()) :: binary()
-  defp to_binary("0x" <> _ = hex), do: Utils.hex_decode!(hex)
-  defp to_binary(binary) when is_binary(binary), do: binary
-
-  @spec serialize_integer(integer() | String.t()) :: String.t()
-  defp serialize_integer(value) when is_integer(value), do: Integer.to_string(value)
-
-  defp serialize_integer("0x" <> _ = value),
-    do: value |> Utils.hex_to_integer!() |> Integer.to_string()
-
-  defp serialize_integer(value) when is_binary(value), do: value
+  @spec serialize_integer(String.t(), integer() | String.t()) :: String.t()
+  defp serialize_integer(type, value),
+    do: type |> Encoder.integer_value!(value) |> Integer.to_string()
 
   @spec array_type?(String.t()) :: boolean()
   defp array_type?(type), do: String.ends_with?(type, "]")

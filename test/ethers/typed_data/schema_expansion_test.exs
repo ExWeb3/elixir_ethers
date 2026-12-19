@@ -169,7 +169,7 @@ defmodule Ethers.TypedData.SchemaExpansionTest do
       receipt = %Receipt{
         payer: @cow_wallet,
         amount: 1000,
-        ref: "0x" <> String.duplicate("ab", 32),
+        ref: :binary.copy(<<0xAB>>, 32),
         memo: "thanks"
       }
 
@@ -190,7 +190,7 @@ defmodule Ethers.TypedData.SchemaExpansionTest do
           message: %{
             "payer" => @cow_wallet,
             "amount" => 1000,
-            "ref" => "0x" <> String.duplicate("ab", 32),
+            "ref" => :binary.copy(<<0xAB>>, 32),
             "memo" => "thanks"
           }
         )

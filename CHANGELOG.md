@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Breaking Changes
+
+- `Ethers.TypedData` no longer accepts `0x`-hex strings for `uintN`/`intN` values or the domain `chain_id`
+- `Ethers.TypedData` treats `bytes`/`bytesN` values and the domain `salt` as raw binaries and never hex-decodes them; `bytesN` values must be exactly N bytes
+- `Ethers.TypedData` accepts only `0x`-hex strings for `address` values and the domain `verifying_contract`
+
+### Bug Fixes
+
+- `Ethers.TypedData` hashes decimal string values as the numbers they denote, and `new/1` rejects invalid or out-of-range integers
+- `Ethers.TypedData` hashes the minimum value of `intN` types instead of raising
+- `Ethers.TypedData.new/1` returns an error for malformed type strings and unsupported integer widths
+
 ## 1.0.1 (2026-12-19)
 
 ### Bug Fixes

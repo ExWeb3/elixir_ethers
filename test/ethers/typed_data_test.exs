@@ -169,6 +169,174 @@ defmodule Ethers.TypedDataTest do
                  message: %{"members" => []}
                )
     end
+
+    test "accepts integers and decimal strings within range" do
+      for {type, value} <- [
+            {"uint256", 0},
+            {"uint256", "1000000"},
+            {"uint256", 2 ** 256 - 1},
+            {"uint256", Integer.to_string(2 ** 256 - 1)},
+            {"uint256", nil},
+            {"uint8", 255},
+            {"int8", -128},
+            {"int8", "-128"},
+            {"int8", 127},
+            {"int", "-5"}
+          ] do
+        assert {:ok, _typed_data} = new_with_value(type, value), "#{type} #{inspect(value)}"
+      end
+    end
+
+    test "returns error for invalid or out-of-range integer values" do
+      for {type, value} <- [
+            {"uint256", "abc"},
+            {"uint256", ""},
+            {"uint256", " 1"},
+            {"uint256", "1.5"},
+            {"uint256", "+1"},
+            {"uint256", "1_000"},
+            {"uint256", "0x1"},
+            {"uint256", "0xf4240"},
+            {"uint256", "0x"},
+            {"uint256", "-1"},
+            {"uint256", -1},
+            {"uint256", 2 ** 256},
+            {"uint256", String.duplicate("1", 79)},
+            {"uint256", <<1, 2, 3>>},
+            {"uint256", true},
+            {"uint8", 256},
+            {"int8", -129},
+            {"int8", 128}
+          ] do
+        assert {:error, {:invalid_integer, ^type, ^value}} = new_with_value(type, value),
+               "#{type} #{inspect(value)}"
+      end
+    end
+
+    test "returns error for invalid integers in nested structs and arrays" do
+      types = %{
+        "Item" => [%{name: "amount", type: "uint256"}],
+        "Order" => [%{name: "items", type: "Item[]"}, %{name: "ids", type: "uint8[2][]"}]
+      }
+
+      new_order = fn message ->
+        TypedData.new(types: types, primary_type: "Order", domain: %{}, message: message)
+      end
+
+      assert {:ok, _typed_data} =
+               new_order.(%{"items" => [%{"amount" => "7"}], "ids" => [[1, "2"]]})
+
+      assert {:error, {:invalid_integer, "uint256", "x"}} =
+               new_order.(%{"items" => [%{"amount" => "7"}, %{"amount" => "x"}], "ids" => []})
+
+      assert {:error, {:invalid_integer, "uint8", 300}} =
+               new_order.(%{"items" => [], "ids" => [[1, 2], [3, 300]]})
+    end
+
+    test "returns error for an invalid domain chain_id or salt" do
+      new_with_domain = fn domain ->
+        TypedData.new(types: @mail_types, primary_type: "Mail", domain: domain, message: @message)
+      end
+
+      assert {:error, {:invalid_integer, "uint256", "mainnet"}} =
+               new_with_domain.(name: "Ether Mail", chain_id: "mainnet")
+
+      assert {:error, {:invalid_integer, "uint256", "0x1"}} =
+               new_with_domain.(name: "Ether Mail", chain_id: "0x1")
+
+      hex_salt = "0x" <> String.duplicate("ab", 32)
+
+      assert {:error, {:invalid_bytes, "bytes32", ^hex_salt}} =
+               new_with_domain.(name: "Ether Mail", salt: hex_salt)
+
+      assert {:ok, _typed_data} = new_with_domain.(name: "Ether Mail", salt: <<0xAB::256>>)
+    end
+
+    test "accepts raw binaries of the right size for bytes values" do
+      for {type, value} <- [
+            {"bytes4", <<1, 2, 3, 4>>},
+            {"bytes32", <<0::256>>},
+            {"bytes", <<>>},
+            {"bytes", "0xdeadbeef"}
+          ] do
+        assert {:ok, _typed_data} = new_with_value(type, value), "#{type} #{inspect(value)}"
+      end
+    end
+
+    test "returns error for bytes values that are not raw binaries of the right size" do
+      for {type, value} <- [
+            {"bytes32", :binary.copy(<<1>>, 31)},
+            {"bytes32", :binary.copy(<<1>>, 33)},
+            {"bytes32", "0x" <> String.duplicate("ab", 32)},
+            {"bytes4", "0x01020304"},
+            {"bytes32", 123},
+            {"bytes", 123}
+          ] do
+        assert {:error, {:invalid_bytes, ^type, ^value}} = new_with_value(type, value),
+               "#{type} #{inspect(value)}"
+      end
+    end
+
+    test "returns error for address values that are not 0x hex strings" do
+      raw = :binary.copy(<<0xB0>>, 20)
+
+      for value <- [
+            raw,
+            "abc",
+            5,
+            <<1>>,
+            "0x" <> String.duplicate("a", 39),
+            "0x" <> String.duplicate("a", 41),
+            "0x" <> String.duplicate("z", 40),
+            "0x0x" <> String.duplicate("ab", 19),
+            "0x0x0x" <> String.duplicate("ab", 18),
+            String.duplicate("a", 40)
+          ] do
+        assert {:error, {:invalid_address, "address", ^value}} = new_with_value("address", value),
+               inspect(value)
+      end
+
+      assert {:error, {:invalid_address, "address", ^raw}} =
+               TypedData.new(
+                 types: @mail_types,
+                 primary_type: "Mail",
+                 domain: [name: "Ether Mail", verifying_contract: raw],
+                 message: @message
+               )
+    end
+
+    test "returns error for malformed type strings" do
+      for type <- ["uint256[ ]", "uint256[2 ]", "uint256[] ", " uint256", "uint256[x]"] do
+        assert {:error, {:invalid_type, ^type}} = new_with_value(type, []), inspect(type)
+      end
+    end
+
+    test "does not raise for a struct type named like an unsupported atomic type" do
+      types = %{"uint7" => [%{name: "a", type: "uint8"}], "T" => [%{name: "v", type: "uint7"}]}
+
+      assert {:ok, _typed_data} =
+               TypedData.new(
+                 types: types,
+                 primary_type: "T",
+                 domain: %{},
+                 message: %{"v" => "ab"}
+               )
+    end
+
+    test "returns error for integer widths Solidity does not have" do
+      for type <- ["uint7", "uint300", "uint0", "int0", "int264"] do
+        assert {:error, {:undefined_type, ^type}} = new_with_value(type, 1), type
+      end
+    end
+
+    defp new_with_value(type, value) do
+      TypedData.new(
+        types: %{"Thing" => [%{name: "value", type: type}]},
+        primary_type: "Thing",
+        domain: %{},
+        message: %{"value" => value}
+      )
+    end
   end
 
   describe "new!/1" do

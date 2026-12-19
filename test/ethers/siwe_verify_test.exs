@@ -124,6 +124,19 @@ defmodule Ethers.SiweVerifyTest do
                )
     end
 
+    test "rejects a missing session nonce" do
+      raw = Siwe.to_message(build_message())
+      signature = sign(raw, @owner_private_key)
+
+      # A fresh session has no nonce: get_session(conn, :siwe_nonce) returns nil
+      assert {:error, :nonce_mismatch} =
+               Siwe.verify(raw, signature,
+                 domain: "example.com",
+                 nonce: nil,
+                 rpc_client: RaisingRpcModule
+               )
+    end
+
     test "propagates parse errors" do
       assert {:error, :invalid_message_format} = Siwe.verify("not a siwe message", "0x1234")
     end

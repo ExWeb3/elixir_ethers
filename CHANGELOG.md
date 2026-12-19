@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.2 (2026-12-19)
 
 ### Breaking Changes
 
@@ -10,7 +10,7 @@
 
 ### Bug Fixes
 
-- `Ethers.TypedData` hashes decimal string values as the numbers they denote, and `new/1` rejects invalid or out-of-range integers
+- `Ethers.TypedData` hashes decimal string values as the numbers they denote, and `new/1` rejects invalid or out-of-range integers ([GHSA-g6rh-m2c7-cxjq](https://github.com/ExWeb3/elixir_ethers/security/advisories/GHSA-g6rh-m2c7-cxjq))
 - `Ethers.TypedData` hashes the minimum value of `intN` types instead of raising
 - `Ethers.TypedData.new/1` returns an error for malformed type strings and unsupported integer widths
 

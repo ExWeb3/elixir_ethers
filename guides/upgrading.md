@@ -2,6 +2,65 @@
 
 This guide provides information about upgrading between different versions of Ethers and handling breaking changes.
 
+## Upgrading to 1.0.2
+
+### Typed Data Values
+
+1.0.2 fixes how `Ethers.TypedData` reads string values
+([GHSA-g6rh-m2c7-cxjq](https://github.com/ExWeb3/elixir_ethers/security/advisories/GHSA-g6rh-m2c7-cxjq)).
+A value's format is never guessed from a `0x` prefix anymore.
+
+#### Integers
+
+`uintN`/`intN` values and the domain `chain_id` accept integers and decimal strings. Hex strings
+are rejected with `{:error, {:invalid_integer, type, value}}`. Convert them with
+`Ethers.Utils.hex_to_integer!/1`.
+
+```elixir
+# Before (1.0.1)
+message: %{"amount" => "0xf4240"}
+domain: [chain_id: "0x1"]
+
+# After (1.0.2)
+message: %{"amount" => 1_000_000}
+domain: [chain_id: 1]
+```
+
+#### Bytes
+
+`bytes`/`bytesN` values and the domain `salt` are raw binaries and are never hex-decoded. A
+`bytesN` value must be exactly N bytes, otherwise `new/1` returns
+`{:error, {:invalid_bytes, type, value}}`. Decode hex strings with `Ethers.Utils.hex_decode!/1`
+before building the typed data.
+
+A hex string is not always rejected: for `bytes`, or for `bytesN` when the string happens to be
+N characters long, its text is signed instead of the bytes it spells. Check every call site that
+passes hex strings for these types.
+
+```elixir
+# Before (1.0.1)
+message: %{"data" => "0xdeadbeef"}
+domain: [salt: salt_hex]
+
+# After (1.0.2)
+message: %{"data" => Ethers.Utils.hex_decode!("0xdeadbeef")}
+domain: [salt: Ethers.Utils.hex_decode!(salt_hex)]
+```
+
+#### Addresses
+
+`address` values and the domain `verifying_contract` must be `0x` hex strings of 40 hex
+characters. 20-byte binaries are rejected with `{:error, {:invalid_address, "address", value}}`.
+Convert them with `Ethers.Utils.encode_address!/1`.
+
+```elixir
+# Before (1.0.1)
+message: %{"owner" => owner_bytes}
+
+# After (1.0.2)
+message: %{"owner" => Ethers.Utils.encode_address!(owner_bytes)}
+```
+
 ## Upgrading to 1.0.0
 
 ### Requirements

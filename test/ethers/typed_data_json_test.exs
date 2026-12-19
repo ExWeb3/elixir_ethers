@@ -109,7 +109,7 @@ defmodule Ethers.TypedDataJsonTest do
       refute Enum.any?(json["types"]["EIP712Domain"], &(&1["name"] == "salt"))
     end
 
-    test "accepts integer, decimal string and hex string integers" do
+    test "accepts integer and decimal string integers" do
       typed_data =
         TypedData.new!(
           types: %{
@@ -121,33 +121,51 @@ defmodule Ethers.TypedDataJsonTest do
           },
           primary_type: "Amounts",
           domain: [name: "x"],
-          message: %{"a" => 42, "b" => "1000000", "c" => "0xff"}
+          message: %{"a" => 42, "b" => "1000000", "c" => "-255"}
         )
 
-      assert %{"message" => %{"a" => "42", "b" => "1000000", "c" => "255"}} =
+      assert %{"message" => %{"a" => "42", "b" => "1000000", "c" => "-255"}} =
                TypedData.to_eip712_json(typed_data)
     end
 
-    test "serializes bytes and bytesN as 0x hex, accepting binaries and hex strings" do
+    test "raises on an invalid integer in a struct built without new/1" do
+      typed_data = %TypedData{
+        domain: TypedData.Domain.new(name: "x"),
+        types: %{"P" => [%TypedData.Field{name: "value", type: "uint256"}]},
+        primary_type: "P",
+        message: %{"value" => "abc"}
+      }
+
+      assert_raise ArgumentError, ~r/invalid uint256 value: "abc"/, fn ->
+        TypedData.to_eip712_json(typed_data)
+      end
+    end
+
+    test "serializes bytes and bytesN binaries as 0x hex, never hex-decoding them" do
       typed_data =
         TypedData.new!(
           types: %{
             "Blob" => [
               %{name: "fixed", type: "bytes32"},
-              %{name: "dynamic", type: "bytes"}
+              %{name: "dynamic", type: "bytes"},
+              %{name: "text", type: "bytes"}
             ]
           },
           primary_type: "Blob",
-          domain: [name: "x"],
+          domain: [name: "x", salt: <<0xAB::256>>],
           message: %{
             "fixed" => <<0::256>>,
-            "dynamic" => "0xdeadbeef"
+            "dynamic" => <<0xDE, 0xAD, 0xBE, 0xEF>>,
+            "text" => "0xab"
           }
         )
 
       json = TypedData.to_eip712_json(typed_data)
       assert json["message"]["fixed"] == "0x" <> String.duplicate("00", 32)
       assert json["message"]["dynamic"] == "0xdeadbeef"
+      # The text "0xab" is four bytes: 0x30 0x78 0x61 0x62.
+      assert json["message"]["text"] == "0x30786162"
+      assert json["domain"]["salt"] == "0x" <> String.duplicate("00", 31) <> "ab"
     end
 
     test "serializes arrays element by element, including nested arrays" do

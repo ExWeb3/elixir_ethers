@@ -188,8 +188,8 @@ defmodule Ethers.TypedData.EncoderTest do
           domain: [name: "Test", chain_id: 5],
           message: %{
             "amount" => -12_345,
-            "data" => "0xdeadbeef",
-            "hash" => "0x00000000000000000000000000000000000000000000000000000000000000ab",
+            "data" => <<0xDE, 0xAD, 0xBE, 0xEF>>,
+            "hash" => <<0::248, 0xAB>>,
             "note" => "hi",
             "count" => 7
           }
@@ -220,34 +220,164 @@ defmodule Ethers.TypedData.EncoderTest do
   end
 
   describe "value-form equivalence" do
-    # `address` and `bytesN` members must encode identically whether supplied as a `0x` hex string
-    # or as a raw binary. Cross-checked structurally (the hex-string forms are already pinned to
-    # ethers.js in the vectors above).
-    test "address given as 20-byte binary equals the hex-string form" do
-      raw_addr = Base.decode16!("b0b0b0b0b0b0b000000000000000000000000000", case: :lower)
+    test "address values are 0x hex strings, in any letter case" do
+      lower = "0xb0b0b0b0b0b0b000000000000000000000000000"
+      raw = Base.decode16!("b0b0b0b0b0b0b000000000000000000000000000", case: :lower)
 
-      td_hex = order_td("0x00000000000000000000000000000000000000000000000000000000000000ab")
-      td_bin = order_td(Base.decode16!(String.duplicate("0", 62) <> "ab", case: :lower))
+      td_lower = addr_td(lower)
+      td_checksummed = addr_td(Ethers.Utils.encode_address!(raw))
 
-      # bytes32 hex-string vs raw-binary equivalence
-      assert Encoder.hash_struct(td_hex, "Thing", td_hex.message) ==
-               Encoder.hash_struct(td_bin, "Thing", td_bin.message)
+      assert Encoder.hash_struct(td_lower, "Acct", td_lower.message) ==
+               Encoder.hash_struct(td_checksummed, "Acct", td_checksummed.message)
 
-      # address hex-string vs raw-binary equivalence
-      td_addr_hex = addr_td("0xb0b0b0b0b0b0b000000000000000000000000000")
-      td_addr_bin = addr_td(raw_addr)
-
-      assert Encoder.hash_struct(td_addr_hex, "Acct", td_addr_hex.message) ==
-               Encoder.hash_struct(td_addr_bin, "Acct", td_addr_bin.message)
+      assert binary_part(Encoder.encode_data(td_lower, "Acct", td_lower.message), 32, 32) ==
+               <<0::96>> <> raw
     end
 
-    defp order_td(hash_value) do
-      TypedData.new!(
-        types: %{"Thing" => [%{name: "hash", type: "bytes32"}]},
-        primary_type: "Thing",
-        domain: [name: "T"],
-        message: %{"hash" => hash_value}
-      )
+    test "bytes values are raw binaries and never hex-decoded" do
+      hex = "0x" <> String.duplicate("0", 62) <> "ab"
+
+      # A hex string for bytes32 is 66 raw bytes, not 32.
+      assert {:error, {:invalid_bytes, "bytes32", ^hex}} =
+               TypedData.new(
+                 types: %{"Thing" => [%{name: "hash", type: "bytes32"}]},
+                 primary_type: "Thing",
+                 domain: [name: "T"],
+                 message: %{"hash" => hex}
+               )
+
+      # For dynamic bytes, the text itself is hashed.
+      td =
+        TypedData.new!(
+          types: %{"Blob" => [%{name: "data", type: "bytes"}]},
+          primary_type: "Blob",
+          domain: [name: "T"],
+          message: %{"data" => "0xdeadbeef"}
+        )
+
+      word = binary_part(Encoder.encode_data(td, "Blob", td.message), 32, 32)
+      assert word == Ethers.keccak_module().hash_256("0xdeadbeef")
+    end
+
+    test "integer members given as decimal strings hash like the integers" do
+      # Same values as the ethers.js vector above, which itself takes amount as "-12345".
+      td =
+        TypedData.new!(
+          types: %{
+            "Order" => [
+              %{name: "amount", type: "int256"},
+              %{name: "data", type: "bytes"},
+              %{name: "hash", type: "bytes32"},
+              %{name: "note", type: "string"},
+              %{name: "count", type: "uint8"}
+            ]
+          },
+          primary_type: "Order",
+          domain: [name: "Test", chain_id: "5"],
+          message: %{
+            "amount" => "-12345",
+            "data" => <<0xDE, 0xAD, 0xBE, 0xEF>>,
+            "hash" => <<0::248, 0xAB>>,
+            "note" => "hi",
+            "count" => "7"
+          }
+        )
+
+      assert Encoder.hash(td, :hex) ==
+               "0xbd5e3074d223a9171a21731fcff08c06ea194bc06749daae36849cf69c1a0731"
+    end
+
+    test "integer bounds encode as 256-bit two's complement words" do
+      for {type, value, word} <- [
+            {"int8", -128, <<-128::256>>},
+            {"int8", "127", <<127::256>>},
+            {"int256", -(2 ** 255), <<-(2 ** 255)::256>>},
+            {"int256", Integer.to_string(2 ** 255 - 1), <<2 ** 255 - 1::256>>},
+            {"uint256", Integer.to_string(2 ** 256 - 1), <<2 ** 256 - 1::256>>},
+            {"uint8", 0, <<0::256>>}
+          ] do
+        td =
+          TypedData.new!(
+            types: %{"P" => [%{name: "value", type: type}]},
+            primary_type: "P",
+            domain: [name: "T"],
+            message: %{"value" => value}
+          )
+
+        assert binary_part(Encoder.encode_data(td, "P", td.message), 32, 32) == word,
+               "#{type} #{inspect(value)}"
+      end
+    end
+
+    test "domain salt is hashed as its raw 32 bytes" do
+      salt = <<0xAB::256>>
+
+      td =
+        TypedData.new!(
+          types: %{"P" => [%{name: "note", type: "string"}]},
+          primary_type: "P",
+          domain: [name: "T", salt: salt],
+          message: %{"note" => "hi"}
+        )
+
+      keccak = &Ethers.keccak_module().hash_256/1
+
+      expected =
+        keccak.(keccak.("EIP712Domain(string name,bytes32 salt)") <> keccak.("T") <> salt)
+
+      assert Encoder.domain_separator(td) == expected
+    end
+
+    test "raises on an invalid address in a struct built without new/1" do
+      td = %TypedData{
+        domain: TypedData.Domain.new(name: "T"),
+        types: %{"Acct" => [%TypedData.Field{name: "owner", type: "address"}]},
+        primary_type: "Acct",
+        message: %{"owner" => "abc"}
+      }
+
+      assert_raise ArgumentError, ~r/invalid address value: "abc"/, fn -> Encoder.hash(td) end
+
+      assert_raise ArgumentError, ~r/invalid address value: "abc"/, fn ->
+        TypedData.to_eip712_json(td)
+      end
+    end
+
+    test "raises on a wrong-size bytesN in a struct built without new/1" do
+      td = %TypedData{
+        domain: TypedData.Domain.new(name: "T"),
+        types: %{"P" => [%TypedData.Field{name: "hash", type: "bytes32"}]},
+        primary_type: "P",
+        message: %{"hash" => <<1, 2, 3>>}
+      }
+
+      assert_raise ArgumentError, ~r/invalid bytes32 value/, fn -> Encoder.hash(td) end
+
+      assert_raise ArgumentError, ~r/invalid bytes32 value/, fn ->
+        TypedData.to_eip712_json(td)
+      end
+    end
+
+    test "raises on a malformed type in a struct built without new/1" do
+      td = %TypedData{
+        domain: TypedData.Domain.new(name: "T"),
+        types: %{"P" => [%TypedData.Field{name: "value", type: "uint256[ ]"}]},
+        primary_type: "P",
+        message: %{"value" => ["1000000"]}
+      }
+
+      assert_raise ArgumentError, ~r/unsupported EIP-712 type/, fn -> Encoder.hash(td) end
+    end
+
+    test "raises on an invalid integer in a struct built without new/1" do
+      td = %TypedData{
+        domain: TypedData.Domain.new(name: "T"),
+        types: %{"P" => [%TypedData.Field{name: "value", type: "uint256"}]},
+        primary_type: "P",
+        message: %{"value" => "abc"}
+      }
+
+      assert_raise ArgumentError, ~r/invalid uint256 value: "abc"/, fn -> Encoder.hash(td) end
     end
 
     defp addr_td(addr_value) do

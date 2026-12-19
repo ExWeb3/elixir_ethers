@@ -157,7 +157,25 @@ development setup. To report a vulnerability, follow the
 Ethers was possible to make thanks to the great contributors of
 [ABI](https://github.com/poanetwork/ex_abi),
 [Ethereumex](https://github.com/mana-ethereum/ethereumex) and
-[ExKeccak](https://github.com/tzumby/ex_keccak), and to everyone who contributed to this project.
+[ExKeccak](https://github.com/tzumby/ex_keccak).
+
+Thank you to everyone who contributed to this project:
+[BlazeWasHere](https://github.com/BlazeWasHere),
+[caicaishmily](https://github.com/caicaishmily),
+[calvin-nl](https://github.com/calvin-nl),
+[cao7113](https://github.com/cao7113),
+[ddallaire](https://github.com/ddallaire),
+[joaop21](https://github.com/joaop21),
+[kyleboe](https://github.com/kyleboe),
+[masudme09](https://github.com/masudme09),
+[NduatiK](https://github.com/NduatiK),
+[ricomateo](https://github.com/ricomateo),
+[tzumby](https://github.com/tzumby),
+[wchennc](https://github.com/wchennc) and
+[xtian](https://github.com/xtian).
+
+Thank you to [EFCCWEB3](https://github.com/EFCCWEB3) for responsibly reporting
+[GHSA-638g-r4mp-5grm](https://github.com/ExWeb3/elixir_ethers/security/advisories/GHSA-638g-r4mp-5grm).
 
 ## License
 

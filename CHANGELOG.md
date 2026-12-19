@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.0.1 (2026-12-19)
 
 ### Bug Fixes
 
-- `Ethers.Siwe.validate/2` and `Ethers.Siwe.verify/3` reject a `nil` `:domain`, `:scheme`, `:nonce` or `:address` instead of skipping the check
+- `Ethers.Siwe.validate/2` and `Ethers.Siwe.verify/3` reject a `nil` `:domain`, `:scheme`, `:nonce` or `:address` instead of skipping the check ([GHSA-638g-r4mp-5grm](https://github.com/ExWeb3/elixir_ethers/security/advisories/GHSA-638g-r4mp-5grm))
 
 ## 1.0.0 (2026-11-23)
 
